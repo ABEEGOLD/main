@@ -208,11 +208,13 @@ class AppHardeningTest(unittest.TestCase):
         video_hash = "a" * 64
         stored_proof_id = "B" * 64
         events = [{"proof_id": stored_proof_id, "tx_status": "confirmed"}]
-        with patch("app.find_proof_events_by_video", return_value=(events, None)):
+        # The targeted query matches lower(proof_id), so a stored uppercase id is found.
+        with patch("app.find_proof_events_by_video_and_proof_id", return_value=(events, False)) as lookup:
             response = self.client.post(
                 "/api/proofs/verify-batch",
-                json={"proofs": [{"videoHash": video_hash.upper(), "proofId": "b" * 64}]},
+                json={"proofs": [{"videoHash": video_hash.upper(), "proofId": "B" * 64}]},
             )
+        lookup.assert_called_once_with(video_hash, "b" * 64)
         self.assertEqual(response.status_code, 200)
         result = response.json["results"][0]
         self.assertEqual(result["status"], "verified")
@@ -220,8 +222,8 @@ class AppHardeningTest(unittest.TestCase):
         self.assertEqual(result["proofId"], "b" * 64)
 
     def test_verify_batch_mismatched_proof_id_is_not_found(self) -> None:
-        events = [{"proof_id": "c" * 64, "tx_status": "confirmed"}]
-        with patch("app.find_proof_events_by_video", return_value=(events, None)):
+        # The targeted query returns no rows when the proof id doesn't match.
+        with patch("app.find_proof_events_by_video_and_proof_id", return_value=([], False)):
             response = self.client.post(
                 "/api/proofs/verify-batch",
                 json={"proofs": [{"videoHash": "a" * 64, "proofId": "D" * 64}]},

@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import tempfile
+from typing import Any
 from workspace import EncryptedWorkspace
 import time
 import uuid
@@ -57,6 +58,7 @@ from db import (
     database_url,
     decode_proof_events_cursor,
     find_proof_events_by_video,
+    find_proof_events_by_video_and_proof_id,
     find_proof_events_by_proof_id,
     find_proof_owner,
     find_lineage_by_output_digest,
@@ -1696,13 +1698,16 @@ def create_app() -> Flask:
 
             try:
                 events = []
-                if video_hash:
+                truncated = False
+                if video_hash and proof_id:
+                    # Targeted query on both columns avoids filtering one page and
+                    # missing proofs that fall beyond the default page boundary.
+                    events, truncated = find_proof_events_by_video_and_proof_id(video_hash, proof_id)
+                elif video_hash:
                     events, _ = find_proof_events_by_video(video_hash)
-                    if proof_id:
-                        events = [e for e in events if (e.get("proof_id") or "").lower() == proof_id]
                 else:
                     events = find_proof_events_by_proof_id(proof_id)
-                
+
                 if not events:
                     results.append({"videoHash": video_hash, "proofId": proof_id, "status": "not_found", "events": [], "index": idx})
                 else:
@@ -1714,7 +1719,7 @@ def create_app() -> Flask:
                         e.get("tx_status") == "revoked" or e.get("event_type") == "revoke"
                         for e in events
                     )
-                    
+
                     if has_revoked:
                         status = "revoked"
                     elif has_confirmed:
@@ -1723,8 +1728,17 @@ def create_app() -> Flask:
                         status = "failed"
                     else:
                         status = "pending"
-                        
-                    results.append({"videoHash": video_hash, "proofId": proof_id, "status": status, "events": events, "index": idx})
+
+                    result: dict[str, Any] = {
+                        "videoHash": video_hash,
+                        "proofId": proof_id,
+                        "status": status,
+                        "events": events,
+                        "index": idx,
+                    }
+                    if truncated:
+                        result["truncated"] = True
+                    results.append(result)
             except Exception as e:
                 # Catch dependency failure (e.g. database down) gracefully for the batch item.
                 # Log the real exception under the request ID for server-side diagnosis but
