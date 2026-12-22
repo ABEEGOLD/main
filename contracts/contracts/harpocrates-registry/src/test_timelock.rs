@@ -597,6 +597,23 @@ fn test_reject_action_5_and_accept_action_6() {
     assert_eq!(proposal_id, 1);
 }
 
+#[test]
+fn test_proposable_actions_are_exactly_the_documented_set() {
+    // Accepted and rejected values are unchanged by the enum-based conversion (#1766).
+    for value in 0u32..=16 {
+        let expected = matches!(value, 1 | 2 | 3 | 4 | 6 | 7);
+        assert_eq!(
+            ProposalAction::proposable_from_u32(value).is_some(),
+            expected,
+            "unexpected proposability for action {value}"
+        );
+        if let Some(kind) = ProposalAction::proposable_from_u32(value) {
+            assert_eq!(kind as u32, value);
+        }
+    }
+    assert_eq!(ProposalAction::proposable_from_u32(u32::MAX), None);
+}
+
 // ---------------------------------------------------------------------------
 // Pagination tests for list_timelock_proposals
 // ---------------------------------------------------------------------------

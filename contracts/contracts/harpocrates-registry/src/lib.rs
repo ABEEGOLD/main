@@ -671,6 +671,25 @@ pub enum ProposalAction {
     SetTimelockMinDelay = 7,
 }
 
+impl ProposalAction {
+    /// Convert a raw u32 into a `ProposalAction` that may be proposed through
+    /// the timelock. This is the single list of proposable actions.
+    ///
+    /// `ExpireCredentialRoot` (5) is deliberately absent: it is not accepted
+    /// by `propose_timelocked_action`. Every other value returns `None`.
+    pub fn proposable_from_u32(value: u32) -> Option<Self> {
+        match value {
+            1 => Some(ProposalAction::SetVerifier),
+            2 => Some(ProposalAction::RevokeIssuer),
+            3 => Some(ProposalAction::SetProofTtl),
+            4 => Some(ProposalAction::RevokeCredentialRoot),
+            6 => Some(ProposalAction::UpgradeWasm),
+            7 => Some(ProposalAction::SetTimelockMinDelay),
+            _ => None,
+        }
+    }
+}
+
 pub const DEFAULT_SCOPE_EPOCH: u64 = 0;
 pub const MIN_AGGREGATION_SIZE: u32 = 1;
 pub const MAX_AGGREGATION_SIZE: u32 = 8;
@@ -3708,10 +3727,10 @@ impl HarpocratesRegistry {
         payload: BytesN<32>,
     ) -> u32 {
         require_admin(&env, &admin);
-        if action == 0 || action > 7 || action == 5 {
+        let Some(kind) = ProposalAction::proposable_from_u32(action) else {
             panic_with_error!(&env, RegistryError::InvalidProposalAction);
-        }
-        if action == ProposalAction::SetTimelockMinDelay as u32 {
+        };
+        if kind == ProposalAction::SetTimelockMinDelay {
             validate_timelock_delay(&env, decode_u64_payload(&payload));
         }
         let pending_count: u32 = count_pending_proposals(&env);
