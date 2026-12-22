@@ -11041,3 +11041,48 @@ mod test_uninitialized;
 mod test_upgrade_compat;
 #[cfg(test)]
 mod test_verifier_versions;
+
+// -----------------------------------------------------------------------------
+// Selective-disclosure parser fuzzing support
+// -----------------------------------------------------------------------------
+
+#[cfg(any(feature = "fuzzing", test))]
+pub fn fuzz_parse_selective_disclosure_inputs(env: &Env, public_inputs: &Bytes) -> bool {
+    // Reject malformed lengths without triggering the contract's expected
+    // panic. Valid-length inputs are passed to the actual production parser.
+    if public_inputs.len() != 352 {
+        return false;
+    }
+
+    let _ = parse_selective_disclosure_inputs(env, public_inputs);
+    true
+}
+
+#[cfg(test)]
+mod selective_disclosure_parser_boundary_tests {
+    use super::*;
+    use soroban_sdk::{Bytes, Env};
+
+    #[test]
+    fn accepts_exact_selective_disclosure_input_length() {
+        let env = Env::default();
+        let input = Bytes::from_array(&env, &[0u8; 352]);
+
+        assert!(fuzz_parse_selective_disclosure_inputs(&env, &input));
+    }
+
+    #[test]
+    fn rejects_malformed_selective_disclosure_input_lengths() {
+        let env = Env::default();
+
+        let data = [0u8; 704];
+        for length in [0usize, 1, 351, 353, 704] {
+            let input = Bytes::from_slice(&env, &data[..length]);
+
+            assert!(
+                !fuzz_parse_selective_disclosure_inputs(&env, &input),
+                "expected rejection for input length {length}"
+            );
+        }
+    }
+}
