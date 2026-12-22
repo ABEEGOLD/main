@@ -114,6 +114,8 @@ const STATUS_REVOKED: u32 = 2;
 const STATUS_EXPIRED: u32 = 3;
 
 pub const DEFAULT_PROOF_TTL_SECS: u64 = 0;
+/// Maximum configurable proof lifetime (365 days).
+pub const MAX_PROOF_TTL_SECS: u64 = 365 * 24 * 60 * 60;
 
 const STATUS_POLICY_ACTIVE: u32 = 1;
 const STATUS_POLICY_CANCELLED: u32 = 2;
@@ -2486,6 +2488,8 @@ pub enum RegistryError {
     ProofAlreadyRevoked = 119,
     /// `set_timelock_min_delay_secs` was asked to lower the delay; use a timelocked proposal.
     TimelockDecreaseRequiresProposal = 120,
+    /// Proof TTL is zero or exceeds MAX_PROOF_TTL_SECS.
+    InvalidProofTtl = 121,
 }
 
 /// Maximum TTL for an expiring admin role invitation (30 days).
@@ -3703,6 +3707,7 @@ impl HarpocratesRegistry {
 
     pub fn set_proof_ttl(env: Env, admin: Address, ttl_secs: u64) {
         require_admin(&env, &admin);
+        validate_proof_ttl(&env, ttl_secs);
         env.storage()
             .persistent()
             .set(&DataKey::ProofTtl, &ttl_secs);
@@ -3732,6 +3737,9 @@ impl HarpocratesRegistry {
         };
         if kind == ProposalAction::SetTimelockMinDelay {
             validate_timelock_delay(&env, decode_u64_payload(&payload));
+        }
+        if kind == ProposalAction::SetProofTtl {
+            validate_proof_ttl(&env, decode_u64_payload(&payload));
         }
         let pending_count: u32 = count_pending_proposals(&env);
         if pending_count >= MAX_PENDING_TIMELOCK_PROPOSALS {
@@ -10296,6 +10304,12 @@ fn intent_digest(
     env.crypto().sha256(&pre).into()
 }
 
+fn validate_proof_ttl(env: &Env, ttl_secs: u64) {
+    if ttl_secs == 0 || ttl_secs > MAX_PROOF_TTL_SECS {
+        panic_with_error!(env, RegistryError::InvalidProofTtl);
+    }
+}
+
 fn dispatch_timelocked_action(env: &Env, proposal: &TimelockProposal) {
     match proposal.action {
         1 => {
@@ -10340,6 +10354,7 @@ fn dispatch_timelocked_action(env: &Env, proposal: &TimelockProposal) {
             let mut ttl_bytes = [0u8; 8];
             ttl_bytes.copy_from_slice(&payload_bytes[..8]);
             let ttl_secs = u64::from_be_bytes(ttl_bytes);
+            validate_proof_ttl(env, ttl_secs);
             env.storage()
                 .persistent()
                 .set(&DataKey::ProofTtl, &ttl_secs);
