@@ -133,6 +133,11 @@ Credential or nullifier seeds, proof witnesses, generated proofs, raw private
 inputs, and every other field are prohibited from both `localStorage` and
 `sessionStorage`. Keep secret proof-generation data in memory only.
 
+Credential and nullifier seeds must pass the shared passphrase-strength
+estimator's acceptable threshold (score 2 of 4) before they can be used to
+derive circuit secrets. Seed-to-field derivation remains unchanged for accepted
+seeds.
+
 ### Encrypted credential vault bounds
 
 When optional client-side credential vault persistence is used via
