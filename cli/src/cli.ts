@@ -130,6 +130,7 @@ export const VERIFY_EXIT_CODES: Record<string, number> = {
   not_found: EXIT_CODES.NOT_FOUND,
   network_mismatch: EXIT_CODES.NETWORK_MISMATCH,
   contract_mismatch: EXIT_CODES.CONTRACT_MISMATCH,
+  no_contract_invocation: EXIT_CODES.CONTRACT_MISMATCH,
   pending: EXIT_CODES.INCOMPLETE,
   failed: EXIT_CODES.INVALID,
   error: EXIT_CODES.ERROR,
@@ -953,7 +954,7 @@ Exit codes:
   2   revoked / usage error
   3   not_found / missing / unknown
   4   network_mismatch
-  5   contract_mismatch
+  5   contract_mismatch / no_contract_invocation
   6   incomplete / pending (offline verification, skipped required checks, or bounded lineage)
   7   invalid / failed (failed transaction, invalid receipt, disputed ancestor, or lineage cycle)
   8   error (malformed input or internal error)
