@@ -9,6 +9,14 @@ const HEX_DIGEST_FIELDS = ['sourceHash', 'proofId'] as const
 const HEX_32_PATTERN = /^[0-9a-fA-F]{64}$/
 const NON_FINITE_MESSAGE = 'metadata must not contain non-finite numbers (NaN or Infinity)'
 
+/** Thrown when a value to be canonicalised contains NaN or +/-Infinity. */
+export class NonFiniteNumberError extends Error {
+  constructor() {
+    super(NON_FINITE_MESSAGE)
+    this.name = 'NonFiniteNumberError'
+  }
+}
+
 function compareCodePoints(left: string, right: string): number {
   const leftPoints = Array.from(left)
   const rightPoints = Array.from(right)
@@ -112,7 +120,7 @@ function serializeCanonical(value: unknown): string | undefined {
   }
 
   if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw new Error(NON_FINITE_MESSAGE)
+    if (!Number.isFinite(value)) throw new NonFiniteNumberError()
     return JSON.stringify(value)
   }
 
@@ -146,11 +154,13 @@ function serializeCanonical(value: unknown): string | undefined {
  * Serialise a JSON-serialisable value to the canonical encoding shared with
  * the Python backend: recursive object-key sorting by Unicode code point,
  * compact separators, ASCII-only escaping, top-level `sourceHash`/`proofId`
- * hex folding, and rejection of non-finite numbers.
+ * hex folding, and rejection of non-finite numbers with `NonFiniteNumberError`.
+ * Like `JSON.stringify`, object members whose value is `undefined` are
+ * omitted and `undefined` array items encode as `null`.
  */
 export function canonicalJson(value: unknown): string {
   if (hasNonFiniteNumber(value)) {
-    throw new Error(NON_FINITE_MESSAGE)
+    throw new NonFiniteNumberError()
   }
   const serialized = serializeCanonical(normalizeHexDigests(value))
   if (serialized === undefined) {

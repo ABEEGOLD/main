@@ -2,7 +2,16 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { mkdtempSync, writeFileSync, rmdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { sha256, canonicalHash, asHex32, asHexBytes, bytesToHex, hexToBytes } from '../src/hashing.js'
+import {
+  sha256,
+  canonicalHash,
+  canonicalJson,
+  NonFiniteNumberError,
+  asHex32,
+  asHexBytes,
+  bytesToHex,
+  hexToBytes,
+} from '../src/hashing.js'
 import { resolveHashOutput } from '../src/cli-helpers.js'
 
 describe('sha256', () => {
@@ -212,5 +221,27 @@ describe('hash command output', () => {
     } catch (err) {
       expect((err as { exitCode?: number }).exitCode).toBe(2)
     }
+  })
+})
+
+describe('canonicalHash JSON parity (#1774)', () => {
+  it('throws a typed NonFiniteNumberError for NaN and Infinity at any depth', () => {
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(() => canonicalHash({ a: bad })).toThrow(NonFiniteNumberError)
+      expect(() => canonicalHash({ nested: { list: [1, bad] } })).toThrow(NonFiniteNumberError)
+    }
+  })
+
+  it('omits undefined members and encodes undefined array items as null, like JSON', () => {
+    expect(canonicalJson({ b: undefined, a: 1 })).toBe('{"a":1}')
+    expect(canonicalJson({ list: [1, undefined] })).toBe(JSON.stringify({ list: [1, null] }))
+    expect(canonicalHash({ a: 1, b: undefined })).toBe(canonicalHash({ a: 1 }))
+  })
+
+  it('matches the backend canonical_metadata_hash digest', () => {
+    // backend/envelope.py: canonical_metadata_hash({"title": "clip", "tags": ["b", "a"], "nested": {"z": 1, "a": None}})
+    expect(canonicalHash({ title: 'clip', tags: ['b', 'a'], nested: { z: 1, a: null } })).toBe(
+      '6b0276326d038efe141a552c1327516220703a4c383feabdde911bca0bc6a9e4',
+    )
   })
 })
