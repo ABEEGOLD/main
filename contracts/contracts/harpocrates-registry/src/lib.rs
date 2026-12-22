@@ -729,6 +729,8 @@ pub struct TimelockProposalPage {
 pub const MAX_CREDENTIAL_ROOTS_PAGE: u32 = 25;
 /// Maximum number of credential roots backfilled in a single `upgrade_storage` call (#731).
 pub const MAX_ROOTS_BACKFILL_BATCH: u32 = 25;
+/// Total credential roots that may wait in the backfill queue (#1758).
+pub const MAX_ROOTS_BACKFILL_QUEUE: u32 = 250;
 
 /// An entry in a `CredentialRootPage` (#731).
 #[contracttype]
@@ -3431,19 +3433,69 @@ impl HarpocratesRegistry {
         CredentialRootPage { roots, next_cursor }
     }
 
-    /// Stage or queue legacy credential roots for bounded backfill during `upgrade_storage` (#731).
+    /// Stage unique legacy credential roots for bounded backfill (#731, #1758).
     pub fn stage_credential_roots_backfill(env: Env, admin: Address, roots: Vec<BytesN<32>>) {
         require_admin(&env, &admin);
+
+        if roots.len() > MAX_ROOTS_BACKFILL_BATCH {
+            panic_with_error!(&env, RegistryError::BatchTooLarge);
+        }
+
         let backfill_key = DataKey::CredentialRootsBackfillQueue;
+        let legacy_key = DataKey::CredentialRootsBackfill;
         let mut queue: SorobanVec<BytesN<32>> = env
             .storage()
             .persistent()
             .get(&backfill_key)
+            .or_else(|| env.storage().persistent().get(&legacy_key))
             .unwrap_or_else(|| SorobanVec::new(&env));
-        for r in roots.iter() {
-            queue.push_back(r);
+
+        let mut staged_count = 0u32;
+        for root in roots.iter() {
+            if env
+                .storage()
+                .persistent()
+                .has(&DataKey::CredentialRootIndexed(root.clone()))
+            {
+                continue;
+            }
+
+            let mut duplicate = false;
+            let mut i = 0u32;
+            while i < queue.len() {
+                if queue.get(i).unwrap() == root {
+                    duplicate = true;
+                    break;
+                }
+                i += 1;
+            }
+            if duplicate {
+                continue;
+            }
+
+            if queue.len() >= MAX_ROOTS_BACKFILL_QUEUE {
+                panic_with_error!(&env, RegistryError::BatchTooLarge);
+            }
+
+            queue.push_back(root);
+            staged_count = staged_count.saturating_add(1);
         }
-        env.storage().persistent().set(&backfill_key, &queue);
+
+        if queue.is_empty() {
+            env.storage().persistent().remove(&backfill_key);
+            env.storage().persistent().remove(&legacy_key);
+        } else {
+            env.storage().persistent().set(&backfill_key, &queue);
+            env.storage().persistent().remove(&legacy_key);
+        }
+
+        env.events().publish(
+            (
+                soroban_sdk::symbol_short!("credroot"),
+                soroban_sdk::symbol_short!("staged"),
+            ),
+            staged_count,
+        );
     }
 
     pub fn revoke_issuer(env: Env, admin: Address, issuer: Address) {
@@ -9105,25 +9157,37 @@ fn index_credential_root(env: &Env, root: &BytesN<32>) -> bool {
 
 fn backfill_credential_roots_step(env: &Env) {
     let backfill_key = DataKey::CredentialRootsBackfillQueue;
-    let queue_opt: Option<SorobanVec<BytesN<32>>> =
-        env.storage().persistent().get(&backfill_key).or_else(|| {
-            env.storage()
-                .persistent()
-                .get(&DataKey::CredentialRootsBackfill)
-        });
+    let legacy_key = DataKey::CredentialRootsBackfill;
+    let cursor_key = DataKey::CredentialRootsBackfillCursor;
+
+    let queue_opt: Option<SorobanVec<BytesN<32>>> = env
+        .storage()
+        .persistent()
+        .get(&backfill_key)
+        .or_else(|| env.storage().persistent().get(&legacy_key));
 
     if let Some(queue) = queue_opt {
-        let cursor_key = DataKey::CredentialRootsBackfillCursor;
-        let mut cursor: u32 = env.storage().persistent().get(&cursor_key).unwrap_or(0);
         let total = queue.len();
+        let mut cursor: u32 = env.storage().persistent().get(&cursor_key).unwrap_or(0);
+        cursor = cursor.min(total);
+
         let mut processed = 0u32;
         while cursor < total && processed < MAX_ROOTS_BACKFILL_BATCH {
             let root = queue.get(cursor).unwrap();
             index_credential_root(env, &root);
-            cursor += 1;
-            processed += 1;
+            cursor = cursor.saturating_add(1);
+            processed = processed.saturating_add(1);
         }
-        env.storage().persistent().set(&cursor_key, &cursor);
+
+        if cursor >= total {
+            env.storage().persistent().remove(&backfill_key);
+            env.storage().persistent().remove(&legacy_key);
+            env.storage().persistent().remove(&cursor_key);
+        } else {
+            env.storage().persistent().set(&cursor_key, &cursor);
+        }
+    } else {
+        env.storage().persistent().remove(&cursor_key);
     }
 }
 
@@ -11031,6 +11095,8 @@ mod test_auth;
 mod test_budget;
 #[cfg(test)]
 mod test_conformance;
+#[cfg(test)]
+mod test_credential_root_backfill;
 #[cfg(test)]
 mod test_delegation;
 #[cfg(test)]
